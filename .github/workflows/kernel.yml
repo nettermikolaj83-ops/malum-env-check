@@ -1,0 +1,63 @@
+name: build-kernel
+on: workflow_dispatch
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Free disk space
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost
+          df -h / | tail -1
+      - name: Install toolchain (as in malum CI and malum-xlate README)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu make patch python3-pip
+          sudo apt-get install -y --no-install-recommends liblzfse1 || echo "NO liblzfse1 in apt"
+          python3 -m pip install --break-system-packages cryptography
+      - name: Clone ProjectMalum
+        run: |
+          git clone https://github.com/Cam396/ProjectMalum
+          cd ProjectMalum && git rev-parse HEAD
+      - name: Download IPSW and verify SHA-256
+        working-directory: ProjectMalum
+        run: |
+          mkdir -p build/ipsw
+          curl -fL --retry 5 -A curl/8.0 -o build/ipsw/macos.ipsw https://updates.cdn-apple.com/2026FallFCS/c202a724-db7e-4d56-917b-110aa0226507/UniversalMac_27.2.1_26B131_Restore.ipsw
+          ls -l build/ipsw/macos.ipsw
+          echo "233e85a09887579d47d0b195e7db72be7f204261059c6946f719acf6b300814f  build/ipsw/macos.ipsw" | sha256sum -c -
+      - name: 1 Extract kernelcache
+        working-directory: ProjectMalum
+        run: python3 malum-xlate/extract_ipsw.py build/ipsw/macos.ipsw
+      - name: 2 Translate and inject shim
+        working-directory: ProjectMalum
+        run: |
+          python3 malum-xlate/malum_xlate.py
+          python3 malum-xlate/inject_el1_shim.py
+      - name: 3 Build driver suite
+        working-directory: ProjectMalum
+        run: python3 malum-kext/build_malum_kext.py
+      - name: 4 Build armstub
+        working-directory: ProjectMalum
+        run: |
+          mkdir -p build/downloads
+          curl -fL https://codeload.github.com/ARM-software/arm-trusted-firmware/tar.gz/87cc230066271910096e025cf07376dba6c361d8 -o build/downloads/tf-a-2.16.0.tar.gz
+          python3 malum-xlate/build_armstub.py build/downloads/tf-a-2.16.0.tar.gz
+          python3 -m unittest discover -s tests -p test_armstub.py -v
+      - name: 5 Pack kernel
+        working-directory: ProjectMalum
+        run: |
+          python3 malum-xlate/malum_pack.py --trustcaches "$(ls build/macos27-rootfs/*.trustcache | paste -sd, -)" --extra-args "ravyn_pi5=1"
+          ls -l build/work
+          sha256sum build/work/kernel_2712_macos27.img build/work/malum-24mhz.bin
+      - name: Audit
+        working-directory: ProjectMalum
+        run: python3 malum-xlate/malum_audit.py || echo "audit exit=$?"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: malum-boot-files
+          path: |
+            ProjectMalum/build/work/kernel_2712_macos27.img
+            ProjectMalum/build/work/malum-24mhz.bin
+            ProjectMalum/build/work/malum-24mhz-notices.txt
