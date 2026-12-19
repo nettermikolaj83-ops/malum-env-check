@@ -1,0 +1,60 @@
+name: build-image
+on: workflow_dispatch
+jobs:
+  image:
+    runs-on: macos-15
+    timeout-minutes: 360
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /Applications/Xcode_*.app /Applications/Xcode.app /Users/runner/Library/Developer/CoreSimulator /Library/Developer/CoreSimulator /Users/runner/Library/Android /Users/runner/hostedtoolcache /Users/runner/.dotnet /Users/runner/.rustup /Users/runner/.cargo /Users/runner/Library/Caches /Users/runner/.cache /Library/Java/JavaVirtualMachines || true
+          df -h / | tail -1
+      - uses: actions/download-artifact@v4
+        with:
+          name: malum-boot-files
+          run-id: 50552256561
+          github-token: ${{ github.token }}
+          path: boot
+      - name: Clone ProjectMalum at the commit the kernel was built from
+        run: |
+          git clone https://github.com/Cam396/ProjectMalum
+          cd ProjectMalum && git checkout 7a4e5f625fd93666b55a6c60ad6f9c758203bb1c
+          mkdir -p build/work && cp ../boot/* build/work/ && ls -l build/work
+      - name: Doctor
+        working-directory: ProjectMalum
+        run: ./malum-install doctor
+      - name: Dry run
+        working-directory: ProjectMalum
+        run: |
+          echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJFtBID60zbkMZYXy9dcIzhSU0aRME4HxNvFfTbb1RRD malum-pi" > /Users/runner/malum.pub
+          ./malum-install --out /Users/runner/malum-base.img --size 29g --account malum --ssh-key /Users/runner/malum.pub --hostname malum --dry-run
+      - name: Build base image
+        working-directory: ProjectMalum
+        run: |
+          ./malum-install --out /Users/runner/malum-base.img --size 29g --account malum --ssh-key /Users/runner/malum.pub --hostname malum
+          ls -l /Users/runner/malum-base.img*
+          cat /Users/runner/malum-base.img.json
+      - name: Compress, encrypt and split
+        env:
+          PASS: ${{ secrets.IMAGE_PASSPHRASE }}
+        run: |
+          mkdir -p /Users/runner/out
+          cp /Users/runner/malum-base.img.json /Users/runner/out/
+          gzip -1 -c /Users/runner/malum-base.img | openssl enc -aes-256-cbc -pbkdf2 -pass env:PASS | split -b 1900m - /Users/runner/out/malum-base.img.gz.enc.part-
+          ls -l /Users/runner/out
+          (cd /Users/runner/out && shasum -a 256 * > SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: malum-base-image-encrypted
+          path: /Users/runner/out
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: install-logs
+          path: ProjectMalum/build/install/logs
+          if-no-files-found: ignore
