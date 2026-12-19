@@ -9,14 +9,16 @@ jobs:
         run: |
           uname -m; sw_vers; sysctl -n machdep.cpu.brand_string; sysctl -n hw.memsize; sysctl -n kern.hv_vmm_present || true
       - name: Disk space
-        run: df -h /; 
+        run: df -h /
       - name: Sudo
         run: sudo -n true && echo SUDO_OK
       - name: Tools
-        run: for t in hdiutil diskutil aea openssl curl newfs_msdos clang /usr/bin/python3; do printf '%s: ' $t; command -v $t || echo MISSING; done; /usr/bin/python3 --version; xcode-select -p
+        run: |
+          for t in hdiutil diskutil aea openssl curl newfs_msdos clang /usr/bin/python3; do echo "== $t"; command -v $t || echo MISSING; done
+          /usr/bin/python3 --version; xcode-select -p
       - name: Reachability of Apple hosts
         run: |
-          for u in https://updates.cdn-apple.com https://gdmf.apple.com https://api.ipsw.me; do printf '%s ' $u; curl -s -o /dev/null -m 15 -w '%{http_code}\n' -I $u || echo FAIL; done
+          for u in https://updates.cdn-apple.com https://gdmf.apple.com https://api.ipsw.me; do echo $u; curl -s -o /dev/null -m 15 -w '%{http_code}\n' -I $u || echo FAIL; done
       - name: Test APFS image creation
         run: |
           hdiutil create -size 2g -fs APFS -volname T /tmp/t.dmg && hdiutil attach /tmp/t.dmg && diskutil list | head -30; hdiutil detach /Volumes/T
