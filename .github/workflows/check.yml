@@ -22,6 +22,15 @@ jobs:
       - name: Test APFS image creation
         run: |
           hdiutil create -size 2g -fs APFS -volname T /tmp/t.dmg && hdiutil attach /tmp/t.dmg && diskutil list | head -30; hdiutil detach /Volumes/T
+      - name: Free disk space
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /Applications/Xcode_*.app /Applications/Xcode.app || true
+          sudo rm -rf /Users/runner/Library/Developer/CoreSimulator /Library/Developer/CoreSimulator || true
+          sudo rm -rf /Users/runner/Library/Android /Users/runner/hostedtoolcache /Users/runner/.dotnet /Users/runner/.rustup /Users/runner/.cargo || true
+          sudo rm -rf /Users/runner/Library/Caches /Users/runner/.cache || true
+          sudo rm -rf /Library/Java/JavaVirtualMachines || true
+          df -h / | tail -1
       - name: Clone and doctor
         run: |
           git clone --depth 1 https://github.com/Cam396/ProjectMalum
