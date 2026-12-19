@@ -33,8 +33,11 @@ jobs:
           ./malum-install --out /Users/runner/malum-base.img --size 29g --account malum --ssh-key /Users/runner/malum.pub --hostname malum --dry-run
       - name: Build base image
         working-directory: ProjectMalum
+        env:
+          MALUM_PW: ${{ secrets.MALUM_PASSWORD }}
         run: |
-          ./malum-install --out /Users/runner/malum-base.img --size 29g --account malum --ssh-key /Users/runner/malum.pub --hostname malum
+          (umask 077; printf '%s\n' "$MALUM_PW" > /Users/runner/pw.txt)
+          ./malum-install --out /Users/runner/malum-base.img --size 29g --account malum --ssh-key /Users/runner/malum.pub --hostname malum --password-file /Users/runner/pw.txt
           ls -l /Users/runner/malum-base.img*
           cat /Users/runner/malum-base.img.json
       - name: Compress, encrypt and split
