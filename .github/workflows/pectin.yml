@@ -1,0 +1,86 @@
+name: build-pectin
+on: workflow_dispatch
+jobs:
+  pectin:
+    runs-on: macos-15
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    steps:
+      - name: Free disk space (keep one Xcode)
+        run: |
+          sel=$(xcode-select -p | sed 's#/Contents/Developer##')
+          echo "selected: $sel"
+          for x in /Applications/Xcode*.app; do [ "$x" = "$sel" ] || sudo rm -rf "$x"; done
+          sudo rm -rf /Users/runner/Library/Developer/CoreSimulator /Library/Developer/CoreSimulator /Users/runner/Library/Android /Users/runner/.dotnet /Users/runner/.rustup /Users/runner/.cargo /Users/runner/Library/Caches /Users/runner/.cache /Library/Java/JavaVirtualMachines || true
+          df -h / | tail -1
+      - name: Clone pectin
+        run: |
+          git clone https://github.com/Cosmo/pectin /Users/runner/pectin
+          cd /Users/runner/pectin && git checkout 3c57ff219238cadf153f8fd35af6b37692048cc3
+      - name: Install tools
+        run: |
+          brew install blacktop/tap/ipsw python make meson ninja dtc llvm lld aarch64-elf-gcc aarch64-elf-binutils
+          /opt/homebrew/bin/python3 --version
+          df -h / | tail -1
+      - name: Download IPSW and verify
+        run: |
+          mkdir -p /Users/runner/dl
+          curl -fL --retry 5 -o /Users/runner/dl/UniversalMac_27.2.1_26B131_Restore.ipsw "https://updates.cdn-apple.com/2026FallFCS/c202a724-db7e-4d56-917b-110aa0226507/UniversalMac_27.2.1_26B131_Restore.ipsw"
+          echo "233e85a09887579d47d0b195e7db72be7f204261059c6946f719acf6b300814f  /Users/runner/dl/UniversalMac_27.2.1_26B131_Restore.ipsw" | shasum -a 256 -c -
+          df -h / | tail -1
+      - name: Prepare image files
+        working-directory: /Users/runner/pectin
+        run: |
+          export PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+          mkdir -p /Users/runner/work
+          /opt/homebrew/bin/python3 -B tools/prepare/prepare.py --build 26B131 --ipsw /Users/runner/dl/UniversalMac_27.2.1_26B131_Restore.ipsw --work /Users/runner/work --size 32000000000
+          ls -la /Users/runner/work
+          df -h / | tail -1
+      - name: Assemble raw image
+        run: |
+          cat > /Users/runner/assemble.py <<'PY'
+          import json, os
+          size = 32000000000
+          ranges = json.load(open('/Users/runner/work/writes.json'))
+          out = open('/Users/runner/pectin.img', 'wb')
+          out.truncate(size)
+          total = 0
+          for r in ranges:
+              with open(r['file'], 'rb') as f:
+                  f.seek(r['skip'])
+                  left = r['length']; pos = r['offset']
+                  while left:
+                      n = min(left, 8 << 20)
+                      b = f.read(n)
+                      if len(b) != n: raise SystemExit('short read ' + r['file'])
+                      os.pwrite(out.fileno(), b, pos)
+                      pos += n; left -= n; total += n
+          out.close()
+          print('ranges', len(ranges), 'bytes written', total)
+          PY
+          /opt/homebrew/bin/python3 /Users/runner/assemble.py
+          ls -l /Users/runner/pectin.img
+          mkdir -p /Users/runner/out
+          shasum -a 256 /Users/runner/pectin.img | tee /Users/runner/out/pectin.img.sha256
+          cp /Users/runner/work/writes.json /Users/runner/out/ || true
+          (cd /Users/runner/pectin/build/output && find BOOT Library -type f -exec shasum -a 256 {} \; > /Users/runner/out/runtime-files.sha256)
+      - name: Compress, encrypt and split
+        env:
+          PASS: ${{ secrets.IMAGE_PASSPHRASE }}
+        run: |
+          gzip -1 -c /Users/runner/pectin.img | openssl enc -aes-256-cbc -pbkdf2 -pass env:PASS | split -b 1900m - /Users/runner/out/pectin.img.gz.enc.part-
+          ls -l /Users/runner/out
+          (cd /Users/runner/out && shasum -a 256 pectin.img.gz.enc.part-* > SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pectin-image-encrypted
+          path: /Users/runner/out
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pectin-logs
+          path: /Users/runner/pectin/build/prepare/26B131/build.log
+          if-no-files-found: ignore
